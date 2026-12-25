@@ -1,0 +1,43 @@
+name: Ping the app when Notifications change
+
+# When something under Notifications/ is committed, tell every phone that has the app: "check now".
+# The push carries no content; the app then reads the files from this repo exactly as it always did.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Notifications/**"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Give GitHub's file cache a moment to catch up
+        run: sleep 45
+
+      - name: Send the push (Firebase Cloud Messaging)
+        env:
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
+        run: |
+          pip install --quiet google-auth requests
+          python - <<'PY'
+          import json, os, sys
+          import requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          info = json.loads(os.environ["FCM_SERVICE_ACCOUNT"])
+          creds = service_account.Credentials.from_service_account_info(
+              info, scopes=["https://www.googleapis.com/auth/firebase.messaging"])
+          creds.refresh(Request())
+          url = f"https://fcm.googleapis.com/v1/projects/{info['project_id']}/messages:send"
+          body = {"message": {
+              "topic": "team-updates",
+              "data": {"action": "check"},
+              "android": {"priority": "HIGH", "ttl": "86400s", "collapse_key": "team-updates"},
+          }}
+          r = requests.post(url, json=body, headers={"Authorization": "Bearer " + creds.token}, timeout=30)
+          print(r.status_code, r.text)
+          sys.exit(0 if r.ok else 1)
+          PY
